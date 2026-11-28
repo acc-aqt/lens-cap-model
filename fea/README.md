@@ -25,6 +25,7 @@ Simulates squeezing the elastomer lens cap between two fingers.
 ../.venv/bin/python build_finger_model.py --mode squeeze   # writes out-73/
 cd out-73 && ccx -i squeeze                           # a few minutes
 ../../.venv/bin/python ../force_deflection.py squeeze.dat   # force_deflection.csv
+../../.venv/bin/python ../tear_check.py squeeze.dat   # CSV, plot, tear thresholds
 cgx squeeze.frd squeeze.inp                           # view the results
 ```
 
@@ -34,3 +35,10 @@ pull` is not implemented yet. It expects cgx at
 `~/src/cgx/CalculiX/cgx_2.24/src/cgx`. The finger force in
 `force_deflection.csv` is for one finger, already doubled from the half-pad in
 the quarter model.
+
+Both scripts take `--mode squeeze|pull` (default squeeze); pull runs write
+`force_stretch.csv`. `tear_check.py` also reads the run's `.frd` and reports
+the first increment where the cap's max principal stress exceeds
+`--max-principal` (35 MPa) and σzz exceeds `--szz` (17 MPa), plus the peak
+strain, and writes a plot PNG next to the CSV. It needs the `fea` extra
+(`pip install -e ".[fea]"`).
