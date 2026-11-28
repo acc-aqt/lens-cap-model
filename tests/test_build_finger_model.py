@@ -206,7 +206,7 @@ def test_pull_finger_spans_below_rim_to_above_it(
     finger = node_coordinates(tmp_path / "pad.msh")
     zs = [z for _, _, z in finger.values()]
     assert min(zs) == pytest.approx(12.0)
-    assert max(zs) > 20.0
+    assert max(zs) == pytest.approx(35.0)
     assert max(x for x, _, _ in finger.values()) == pytest.approx(36.45)
     assert max(y for _, y, _ in finger.values()) == pytest.approx(8.0)
 
@@ -244,3 +244,22 @@ def test_pull_travel_defaults_to_40_mm(
 
     deck = keyword_blocks(tmp_path / "pull.inp")
     assert deck["*BOUNDARY"][-1].endswith(", 1, 1, 40.05")
+
+
+def test_pull_step_is_finer_and_contact_softer_than_squeeze(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 40 mm pull takes 1% steps, more cutbacks and softer contact."""
+    run_builder(monkeypatch, tmp_path / "pull", "--mode", "pull")
+    run_builder(monkeypatch, tmp_path / "squeeze", "--mode", "squeeze")
+
+    pull = keyword_blocks(tmp_path / "pull" / "pull.inp")
+    squeeze = keyword_blocks(tmp_path / "squeeze" / "squeeze.inp")
+    assert pull["*STATIC"] == ["0.005, 1., 1e-6, 0.01"]
+    assert pull["*CONTROLS, PARAMETERS=TIME INCREMENTATION"]
+    assert squeeze["*STATIC"] == ["0.02, 1., 1e-6, 0.05"]
+    assert "*STEP, NLGEOM, INC=500" in squeeze
+    assert not any(key.startswith("*CONTROLS") for key in squeeze)
+    behaviour = "*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR"
+    assert pull[behaviour] == ["200."]
+    assert squeeze[behaviour] == ["1000."]

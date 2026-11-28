@@ -90,8 +90,26 @@ class Pull:
     radius: float
     depth: float
     friction: float
-    above_rim: float = 4.0
+    above_rim: float = 15.0
     gap: float = 0.05
+
+
+@dataclass(frozen=True)
+class Increments:
+    """Automatic incrementation of the load step, as fractions of the step."""
+
+    initial: float = 0.02
+    maximum: float = 0.05
+    count: int = 500
+    cutbacks: int | None = None
+
+
+# The pulled cap folds a lot and the wall above the finger wraps onto it.
+# Coarser increments and the stiffer squeeze contact stop converging early.
+PULL_INCREMENTS = Increments(
+    initial=0.005, maximum=0.01, count=2000, cutbacks=10
+)
+PULL_CONTACT_STIFFNESS = 200.0
 
 
 @dataclass(frozen=True)
@@ -107,6 +125,8 @@ class Finger:
     finger_faces: list[tuple[int, int]]
     x_displacement: float
     friction: float
+    increments: Increments = Increments()
+    contact_stiffness: float = 1000.0
 
 
 def cap_fbd(cap: Cap) -> str:
@@ -430,6 +450,8 @@ def pull_finger(
         ),
         x_displacement=pull.travel + pull.gap,
         friction=pull.friction,
+        increments=PULL_INCREMENTS,
+        contact_stiffness=PULL_CONTACT_STIFFNESS,
     )
 
 
@@ -482,12 +504,23 @@ def id_rows(ids: list[int]) -> list[str]:
     ]
 
 
+def step_controls(increments: Increments) -> str:
+    """Return the ``*CONTROLS`` card raising the cutback limit, if set."""
+    if increments.cutbacks is None:
+        return ""
+    return (
+        "*CONTROLS, PARAMETERS=TIME INCREMENTATION\n"
+        f"4, 8, 9, 16, 10, 4, 0, {increments.cutbacks}\n"
+    )
+
+
 def deck(finger: Finger, spring: int, anchor: int) -> str:
     """Return the root CalculiX deck."""
     shear = YOUNGS / (2 * (1 + POISSON))
     bulk = YOUNGS / (3 * (1 - 2 * POISSON))
     c10 = shear / 2
     d1 = 2 / bulk
+    inc = finger.increments
     return f"""\
 ** {finger.title}
 *INCLUDE, INPUT=all.msh
@@ -510,7 +543,7 @@ def deck(finger: Finger, spring: int, anchor: int) -> str:
 {ANCHOR_STIFFNESS}
 *SURFACE INTERACTION, NAME=FINGER
 *SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR
-1000.
+{finger.contact_stiffness:g}.
 *FRICTION
 {finger.friction}, 100.
 *CONTACT PAIR, INTERACTION=FINGER, TYPE=SURFACE TO SURFACE
@@ -520,9 +553,9 @@ Nsymx, 1, 1
 Nsymy, 2, 2
 {finger.ref}, 2, 3
 {finger.rot}, 1, 3
-*STEP, NLGEOM, INC=500
-*STATIC
-0.02, 1., 1e-6, 0.05
+*STEP, NLGEOM, INC={inc.count}
+{step_controls(inc)}*STATIC
+{inc.initial}, 1., 1e-6, {inc.maximum}
 *BOUNDARY
 {finger.ref}, 1, 1, {finger.x_displacement}
 *NODE PRINT, NSET=Nref, FREQUENCY=1
