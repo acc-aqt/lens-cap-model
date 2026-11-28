@@ -53,8 +53,9 @@ lint:             ## Run linters
 	@echo "Running pylint..."
 	$(ENV_PREFIX)pylint src/ tests/
 
-run:              ## Run main.py
-	$(ENV_PREFIX)python src/main.py
+.PHONY: run
+run:              ## Build the lens cap (build-lens-cap)
+	$(ENV_PREFIX)build-lens-cap
 
 .PHONY: test
 test:       ## Run tests and generate coverage report.
