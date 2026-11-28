@@ -103,7 +103,7 @@ peak strain: increment 43, stretch 33.34 mm, force 195.39 N, peak 0.558 at node 
 Neither tear threshold is crossed up to 33.3 mm stretch and 195 N per finger.
 The highest max principal stress, 12.1 MPa, is in the inner wall–floor corner
 under the finger; the highest σzz, 7.91 MPa, is in the outer wall at the height
-of the finger tip.
+of the finger's lower end.
 
 This is an estimate of where the cap tears, based on two stress thresholds
 from generic TPU 95A datasheets, not a fracture prediction. The model does not
