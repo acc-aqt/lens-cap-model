@@ -74,3 +74,20 @@ def test_mode_is_required_for_other_dat_names(
     assert "--mode" in capsys.readouterr().err
     run(fea, str(dat), "--mode", "pull")
     assert (tmp_path / "force_stretch.csv").is_file()
+
+
+def test_increment_without_a_force_is_an_error(
+    fea: ModuleType, tmp_path: Path
+) -> None:
+    """A displacement without its reaction is not dropped silently."""
+    text = (FIXTURES / "pull.dat").read_text()
+    lines = text.splitlines(keepends=True)
+    start = next(
+        i
+        for i, line in enumerate(lines)
+        if "forces" in line and "5.0000000E-01" in line
+    )
+    dat = tmp_path / "pull.dat"
+    dat.write_text("".join(lines[:start] + lines[start + 3 :]))
+    with pytest.raises(ValueError, match=r"(?i)increment 2"):
+        fea.read_curve(dat, mode="pull")

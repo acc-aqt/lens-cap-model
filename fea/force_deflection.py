@@ -10,6 +10,7 @@ finger travel after the initial gap has closed.
 
 import argparse
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 GAP = 0.05
@@ -21,30 +22,63 @@ CSV = {
 }
 
 
+@dataclass(frozen=True)
+class Point:
+    """One increment of the force curve."""
+
+    step: int
+    increment: int
+    time: float
+    stretch: float
+    force: float
+
+
+def read_points(
+    dat: Path, mode: str = "squeeze", gap: float = GAP
+) -> list[Point]:
+    """Return the force curve point of each increment in the .dat file."""
+    step = increment = 0
+    rows: dict[tuple[int, int], dict[str, float]] = {}
+    target = ""
+    for line in dat.read_text().splitlines():
+        header = line.lstrip()
+        if header.startswith("S T E P"):
+            step = int(header.replace(" ", "").removeprefix("STEP"))
+        elif header.startswith("INCREMENT"):
+            increment = int(header.split()[1])
+        elif header.startswith(("displacements", "forces")):
+            target = header.split()[0] if "for set NREF" in line else ""
+            if target:
+                row = rows.setdefault((step, increment), {})
+                row["time"] = float(header.split()[-1])
+        elif target and (match := ROW.match(line)):
+            rows[step, increment][target] = float(match.group(1))
+            target = ""
+    sign = DIRECTION[mode]
+    points = []
+    for (step, increment), row in rows.items():
+        if "displacements" not in row or "forces" not in row:
+            raise ValueError(
+                f"{dat}: step {step} increment {increment} lacks the "
+                "displacement or the force of set NREF"
+            )
+        points.append(
+            Point(
+                step,
+                increment,
+                row["time"],
+                2 * max(sign * row["displacements"] - gap, 0.0),
+                2 * sign * row["forces"],
+            )
+        )
+    return points
+
+
 def read_curve(
     dat: Path, mode: str = "squeeze", gap: float = GAP
 ) -> list[tuple[float, float]]:
     """Return (squeeze or stretch in mm, finger force in N) per increment."""
-    displacements: list[float] = []
-    forces: list[float] = []
-    target: list[float] | None = None
-    for line in dat.read_text().splitlines():
-        header = line.lstrip()
-        if header.startswith(("displacements", "forces")):
-            if "for set NREF" not in line:
-                target = None
-            elif header.startswith("displacements"):
-                target = displacements
-            else:
-                target = forces
-        elif target is not None and (match := ROW.match(line)):
-            target.append(float(match.group(1)))
-            target = None
-    sign = DIRECTION[mode]
-    return [
-        (2 * max(sign * u - gap, 0.0), 2 * sign * f)
-        for u, f in zip(displacements, forces, strict=False)
-    ]
+    return [(p.stretch, p.force) for p in read_points(dat, mode, gap)]
 
 
 def default_csv(dat: Path, mode: str) -> Path:

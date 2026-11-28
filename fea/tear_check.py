@@ -8,6 +8,7 @@ tears, not a fracture prediction.
 """
 
 import argparse
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,10 +18,12 @@ import numpy.typing as npt
 from force_deflection import (
     CSV,
     GAP,
+    Point,
     add_curve_arguments,
     default_csv,
     parse_curve_args,
     read_curve,
+    read_points,
     write_csv,
 )
 
@@ -28,6 +31,8 @@ MATERIAL = "TPU95A"
 MAX_PRINCIPAL = 35.0
 SZZ = 17.0
 FIELD = 12
+# .frd times have 6 significant digits, .dat times 8
+TIME_TOLERANCE = 1e-5
 
 Array = npt.NDArray[np.float64]
 
@@ -59,7 +64,9 @@ class Report:
 class Block:
     """One nodal result block of an .frd file."""
 
+    step: int
     increment: int
+    time: float
     name: str
     nodes: npt.NDArray[np.int64]
     values: Array
@@ -119,16 +126,17 @@ class Frd:
 
     def blocks(self, names: set[str]) -> Iterator[Block]:
         """Yield the cap's result blocks called one of ``names``."""
-        times: list[float] = []
+        step = increment = 0
+        time = 0.0
         name = ""
         nodes: list[int] = []
         rows: list[list[float]] = []
         with self.path.open() as lines:
             for line in lines:
-                if line.startswith("  100CL"):
+                if line.startswith("    1PSTEP"):
+                    increment, step = (int(v) for v in line.split()[2:4])
+                elif line.startswith("  100CL"):
                     time = float(line.split()[2])
-                    if not times or time != times[-1]:
-                        times.append(time)
                 elif line.startswith(" -4"):
                     name = line.split()[1]
                 elif name in names and line.startswith(" -1"):
@@ -139,7 +147,12 @@ class Frd:
                 elif name and line.startswith(" -3"):
                     if name in names:
                         yield Block(
-                            len(times), name, np.array(nodes), np.array(rows)
+                            step,
+                            increment,
+                            time,
+                            name,
+                            np.array(nodes),
+                            np.array(rows),
                         )
                     name, nodes, rows = "", [], []
 
@@ -165,14 +178,36 @@ QUANTITIES = {
 }
 
 
-def peaks(
-    curve: list[tuple[float, float]], results: Frd
-) -> Iterator[tuple[str, Crossing]]:
+def curve_point(curve: list[Point], block: Block, frd: Path) -> Point | None:
+    """Return the curve point of the block's increment, None if after the end.
+
+    An .frd increment after the last .dat increment is the unconverged state
+    CalculiX writes when a run stops, and has no force.
+
+    """
+    key = (block.step, block.increment)
+    if key > (curve[-1].step, curve[-1].increment):
+        return None
+    point = next((p for p in curve if (p.step, p.increment) == key), None)
+    if point is None:
+        raise ValueError(
+            f"{frd}: step {block.step} increment {block.increment} is not in "
+            "the .dat file"
+        )
+    if not math.isclose(block.time, point.time, rel_tol=TIME_TOLERANCE):
+        raise ValueError(
+            f"{frd}: step {block.step} increment {block.increment} is at "
+            f"time {block.time:g}, the .dat file has {point.time:g}"
+        )
+    return point
+
+
+def peaks(curve: list[Point], results: Frd) -> Iterator[tuple[str, Crossing]]:
     """Yield the peak of each quantity per increment of the force curve."""
     for block in results.blocks({"STRESS", "TOSTRAIN"}):
-        if block.increment > len(curve):
+        point = curve_point(curve, block, results.path)
+        if point is None:
             break
-        stretch, force = curve[block.increment - 1]
         for quantity, (name, measure) in QUANTITIES.items():
             if name != block.name:
                 continue
@@ -183,8 +218,8 @@ def peaks(
                 quantity,
                 Crossing(
                     block.increment,
-                    stretch,
-                    force,
+                    point.stretch,
+                    point.force,
                     float(field[peak]),
                     node,
                     results.coordinates[node],
@@ -206,7 +241,7 @@ def check(  # noqa: PLR0913
     first: dict[str, Crossing] = {}
     highest: dict[str, Crossing] = {}
     for quantity, crossing in peaks(
-        read_curve(dat, mode, gap), Frd(frd, material)
+        read_points(dat, mode, gap), Frd(frd, material)
     ):
         if quantity not in highest or crossing.value > highest[quantity].value:
             highest[quantity] = crossing
