@@ -161,18 +161,25 @@ def test_unknown_material_is_an_error(tear: ModuleType) -> None:
 
 
 def cut(text: str, start: str, end: str) -> str:
-    """Remove ``text`` from the line holding ``start`` to the one with ``end``."""
+    """Remove the lines from the one with ``start`` to before ``end``."""
     lines = text.splitlines(keepends=True)
     first = next(i for i, line in enumerate(lines) if start in line)
     last = next(i for i, line in enumerate(lines) if end in line)
     return "".join(lines[:first] + lines[last:])
 
 
-def check_files(tear: ModuleType, tmp_path: Path, dat: str, frd: str) -> Any:  # noqa: ANN401
-    """Run the tear check on edited copies of the pull fixtures."""
-    (tmp_path / "pull.dat").write_text(dat)
-    (tmp_path / "pull.frd").write_text(frd)
-    return tear.check(tmp_path / "pull.dat", tmp_path / "pull.frd", "pull")
+@pytest.fixture(name="check_files")
+def fixture_check_files(
+    tear: ModuleType, tmp_path: Path
+) -> Callable[[str, str], Any]:
+    """Return a tear check of edited copies of the pull fixtures."""
+
+    def check_files(dat: str, frd: str) -> Any:  # noqa: ANN401
+        (tmp_path / "pull.dat").write_text(dat)
+        (tmp_path / "pull.frd").write_text(frd)
+        return tear.check(tmp_path / "pull.dat", tmp_path / "pull.frd", "pull")
+
+    return check_files
 
 
 DAT = (FIXTURES / "pull.dat").read_text()
@@ -182,40 +189,40 @@ FRD_INCREMENT_3 = "    1PSTEP                        7"
 
 
 def test_results_saved_every_other_increment_pair_by_increment(
-    tear: ModuleType, tmp_path: Path
+    check_files: Callable[[str, str], Any],
 ) -> None:
     """Without increment 2 in the .frd, increment 3 keeps its own stretch."""
     frd = cut(FRD, FRD_INCREMENT_2, FRD_INCREMENT_3)
-    report = check_files(tear, tmp_path, DAT, frd)
+    report = check_files(DAT, frd)
     assert report.szz.increment == 3
     assert (report.szz.stretch, report.szz.force) == pytest.approx((6.0, 8.0))
     assert report.max_principal.increment == 3
 
 
 def test_frd_increment_missing_from_the_dat_is_an_error(
-    tear: ModuleType, tmp_path: Path
+    check_files: Callable[[str, str], Any],
 ) -> None:
     """An .frd increment the .dat lacks cannot be given a force."""
     dat = cut(DAT, "INCREMENT     2", "INCREMENT     3")
     with pytest.raises(ValueError, match=r"(?i)increment 2.*not in"):
-        check_files(tear, tmp_path, dat, FRD)
+        check_files(dat, FRD)
 
 
 def test_frd_and_dat_times_must_agree(
-    tear: ModuleType, tmp_path: Path
+    check_files: Callable[[str, str], Any],
 ) -> None:
     """Increment 2 at t = 0.6 in the .frd but 0.5 in the .dat is an error."""
     frd = FRD.replace("  100CL  102 5.00000E-01", "  100CL  102 6.00000E-01")
     with pytest.raises(ValueError, match=r"(?i)time"):
-        check_files(tear, tmp_path, DAT, frd)
+        check_files(DAT, frd)
 
 
 def test_frd_increment_after_the_last_dat_increment_is_ignored(
-    tear: ModuleType, tmp_path: Path
+    check_files: Callable[[str, str], Any],
 ) -> None:
-    """Ccx writes the unconverged state of a stopped run only to the .frd."""
+    """A stopped run writes its unconverged state only to the .frd."""
     dat = DAT[: DAT.index("INCREMENT     3")]
-    report = check_files(tear, tmp_path, dat, FRD)
+    report = check_files(dat, FRD)
     assert report.max_principal.increment == 2
     assert report.szz is None
     assert report.peak_szz.increment == 2
