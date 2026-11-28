@@ -6,7 +6,7 @@ with x and y >= 0 is meshed with cgx; a rigid body stands in for the finger at
 is implied.
 
 Modes: ``squeeze`` pushes a pad on the outer wall towards the axis; ``pull``
-(not implemented yet) hooks a finger inside the rim and pulls outward.
+hooks an upright finger cylinder inside the rim and pulls it outward.
 
 """
 
@@ -79,6 +79,18 @@ class Squeeze:
     pad_half_width: float
     friction: float
     pad_radius: float = 10.0
+    gap: float = 0.05
+
+
+@dataclass(frozen=True)
+class Pull:
+    """Upright finger cylinder size, reach and travel in mm."""
+
+    travel: float
+    radius: float
+    depth: float
+    friction: float
+    above_rim: float = 4.0
     gap: float = 0.05
 
 
@@ -247,6 +259,27 @@ def contact_faces(
     return selected
 
 
+def inner_wall_faces(
+    nodes: dict[int, tuple[float, ...]],
+    elements: dict[int, list[int]],
+    cap: Cap,
+    pull: Pull,
+) -> list[tuple[int, int]]:
+    """Return inner-wall and inner-rim faces facing the finger (-x)."""
+    z_lo = cap.height - pull.depth - 2.0
+    selected = []
+    for eid, face in free_faces(elements):
+        fc, d = outward_direction(nodes, elements[eid], face)
+        r = math.hypot(fc[0], fc[1])
+        if r > cap.r_in + R_TOP_IN or fc[2] < z_lo:
+            continue
+        theta = math.degrees(math.atan2(fc[1], fc[0]))
+        radial = (d[0] * fc[0] + d[1] * fc[1]) / r
+        if theta < CONTACT_SECTOR_DEG and radial < -MIN_OUTWARD:
+            selected.append((eid, face))
+    return selected
+
+
 def pad_mesh(
     cap: Cap, squeeze: Squeeze, first_node: int, first_element: int
 ) -> tuple[dict[int, tuple[float, ...]], dict[int, list[int]], int, int]:
@@ -307,6 +340,99 @@ def pad_contact_faces(
     return selected
 
 
+def cylinder_mesh(
+    cap: Cap, pull: Pull, first_node: int, first_element: int
+) -> tuple[dict[int, tuple[float, ...]], dict[int, list[int]], int, int]:
+    """Mesh the rigid finger cylinder and return nodes, C3D8s, ref and rot.
+
+    The finger is a 2 mm thick shell of the cylinder half at y >= 0, from the
+    inner wall side (+x) round to slightly past -x of its axis, so the wall can
+    wrap round it. The quarter model holds half of the finger.
+
+    """
+    cx = cap.r_in - pull.gap - pull.radius
+    z0 = cap.height - pull.depth
+    z1 = cap.height + pull.above_rim
+    n_arc, nz = 20, round(z1 - z0)
+    arc = math.radians(100.0)
+    ids: dict[tuple[int, int, int], int] = {}
+    nodes: dict[int, tuple[float, ...]] = {}
+    nid = first_node
+    for k in range(nz + 1):
+        z = z0 + (z1 - z0) * k / nz
+        for i, radius in enumerate((pull.radius - 2.0, pull.radius)):
+            for j in range(n_arc + 1):
+                phi = arc * j / n_arc
+                ids[i, j, k] = nid
+                nodes[nid] = (
+                    cx + radius * math.cos(phi),
+                    radius * math.sin(phi),
+                    z,
+                )
+                nid += 1
+    elements: dict[int, list[int]] = {}
+    eid = first_element
+    for j in range(n_arc):
+        for k in range(nz):
+            elements[eid] = [
+                ids[0, j, k],
+                ids[0, j + 1, k],
+                ids[0, j + 1, k + 1],
+                ids[0, j, k + 1],
+                ids[1, j, k],
+                ids[1, j + 1, k],
+                ids[1, j + 1, k + 1],
+                ids[1, j, k + 1],
+            ]
+            eid += 1
+    ref, rot = nid, nid + 1
+    nodes[ref] = (cx, 0.0, (z0 + z1) / 2)
+    nodes[rot] = (cx, 0.0, (z0 + z1) / 2)
+    return nodes, elements, ref, rot
+
+
+def cylinder_contact_faces(
+    nodes: dict[int, tuple[float, ...]],
+    elements: dict[int, list[int]],
+    axis_x: float,
+) -> list[tuple[int, int]]:
+    """Return the finger faces on the outside of the cylinder."""
+    selected = []
+    for eid, face in free_faces(elements):
+        fc, d = outward_direction(nodes, elements[eid], face)
+        rx, ry = fc[0] - axis_x, fc[1]
+        r = math.hypot(rx, ry)
+        if (d[0] * rx + d[1] * ry) / r > MIN_OUTWARD:
+            selected.append((eid, face))
+    return selected
+
+
+def pull_finger(
+    nodes: dict[int, tuple[float, ...]],
+    elements: dict[int, list[int]],
+    cap: Cap,
+    pull: Pull,
+) -> Finger:
+    """Return the finger cylinder inside the rim, pulled away from the axis."""
+    finger_nodes, finger_elements, ref, rot = cylinder_mesh(
+        cap, pull, max(nodes) + 1, max(elements) + 1
+    )
+    return Finger(
+        title="Lens cap pulled open by two fingers: quarter model, "
+        "rigid finger cylinder at +x.",
+        nodes=finger_nodes,
+        elements=finger_elements,
+        ref=ref,
+        rot=rot,
+        cap_faces=inner_wall_faces(nodes, elements, cap, pull),
+        finger_faces=cylinder_contact_faces(
+            finger_nodes, finger_elements, cap.r_in - pull.gap - pull.radius
+        ),
+        x_displacement=pull.travel + pull.gap,
+        friction=pull.friction,
+    )
+
+
 def squeeze_finger(
     nodes: dict[int, tuple[float, ...]],
     elements: dict[int, list[int]],
@@ -332,16 +458,15 @@ def squeeze_finger(
 
 
 def make_finger(
-    mode: str,
     nodes: dict[int, tuple[float, ...]],
     elements: dict[int, list[int]],
     cap: Cap,
-    squeeze: Squeeze,
+    load: Squeeze | Pull,
 ) -> Finger:
-    """Return the finger for the load case ``mode``."""
-    if mode == "squeeze":
-        return squeeze_finger(nodes, elements, cap, squeeze)
-    raise NotImplementedError(f"{mode} mode is not implemented yet")
+    """Return the finger for the load case."""
+    if isinstance(load, Pull):
+        return pull_finger(nodes, elements, cap, load)
+    return squeeze_finger(nodes, elements, cap, load)
 
 
 def write_lines(path: Path, header: str, rows: list[str]) -> None:
@@ -414,7 +539,7 @@ CDIS, CSTR
 """
 
 
-def build(cap: Cap, mode: str, squeeze: Squeeze, out: Path) -> None:
+def build(cap: Cap, load: Squeeze | Pull, out: Path) -> None:
     """Mesh the cap, add the finger and sets, and write the deck to ``out``."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "cap.fbd").write_text(cap_fbd(cap))
@@ -426,7 +551,7 @@ def build(cap: Cap, mode: str, squeeze: Squeeze, out: Path) -> None:
     )
     nodes, elements = read_msh(out / "all.msh")
 
-    finger = make_finger(mode, nodes, elements, cap, squeeze)
+    finger = make_finger(nodes, elements, cap, load)
     node_rows = [
         f"{n}, {x:.6f}, {y:.6f}, {z:.6f}"
         for n, (x, y, z) in finger.nodes.items()
@@ -474,7 +599,7 @@ def build(cap: Cap, mode: str, squeeze: Squeeze, out: Path) -> None:
         + "\n"
     )
     spring = max(finger.elements) + 1
-    job = out / f"{mode}.inp"
+    job = out / f"{'pull' if isinstance(load, Pull) else 'squeeze'}.inp"
     job.write_text(deck(finger, spring, anchor[0]))
 
     print(
@@ -506,13 +631,27 @@ def main() -> None:
         "--height", type=float, default=20.0, help="Height (mm)"
     )
     parser.add_argument(
-        "--travel", type=float, default=5.0, help="Pad travel per finger (mm)"
+        "--travel",
+        type=float,
+        help="Finger travel (mm, default: 5 for squeeze, 40 for pull)",
     )
     parser.add_argument("--pad-height", type=float, default=15.0)
     parser.add_argument(
         "--pad-z", type=float, default=11.5, help="Pad centre height (mm)"
     )
     parser.add_argument("--pad-half-width", type=float, default=12.0)
+    parser.add_argument(
+        "--finger-radius",
+        type=float,
+        default=8.0,
+        help="Pull finger radius (mm)",
+    )
+    parser.add_argument(
+        "--finger-depth",
+        type=float,
+        default=8.0,
+        help="Pull finger reach below the rim top (mm)",
+    )
     parser.add_argument(
         "--friction",
         type=float,
@@ -522,16 +661,25 @@ def main() -> None:
     args = parser.parse_args()
 
     cap = Cap(args.id, args.wall, args.height)
-    squeeze = Squeeze(
-        args.travel,
-        args.pad_height,
-        args.pad_z,
-        args.pad_half_width,
-        args.friction,
-    )
+    load: Squeeze | Pull
+    if args.mode == "pull":
+        load = Pull(
+            40.0 if args.travel is None else args.travel,
+            args.finger_radius,
+            args.finger_depth,
+            args.friction,
+        )
+    else:
+        load = Squeeze(
+            5.0 if args.travel is None else args.travel,
+            args.pad_height,
+            args.pad_z,
+            args.pad_half_width,
+            args.friction,
+        )
     tag = f"{args.id:g}".replace(".", "_")
     out = args.out or Path(__file__).parent / f"out-{tag}"
-    build(cap, args.mode, squeeze, out)
+    build(cap, load, out)
 
 
 if __name__ == "__main__":
