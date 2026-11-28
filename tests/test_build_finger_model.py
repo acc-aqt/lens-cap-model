@@ -11,6 +11,16 @@ import pytest
 BUILDER = Path(__file__).parents[1] / "fea" / "build_finger_model.py"
 CGX = Path.home() / "src/cgx/CalculiX/cgx_2.24/src/cgx"
 
+# Corner nodes (0-based) of each C3D8/C3D20 face, from the CalculiX manual
+CCX_HEX_FACE_CORNERS = {
+    "S1": (0, 1, 2, 3),
+    "S2": (4, 7, 6, 5),
+    "S3": (0, 4, 5, 1),
+    "S4": (1, 5, 6, 2),
+    "S5": (2, 6, 7, 3),
+    "S6": (3, 7, 4, 0),
+}
+
 pytestmark = pytest.mark.skipif(not CGX.is_file(), reason="cgx not found")
 
 
@@ -78,6 +88,18 @@ def element_nodes(path: Path) -> dict[int, list[int]]:
     return elements
 
 
+def mean_point(
+    points: list[tuple[float, float, float]],
+) -> tuple[float, float, float]:
+    """Return the mean of the points."""
+    n = len(points)
+    return (
+        sum(p[0] for p in points) / n,
+        sum(p[1] for p in points) / n,
+        sum(p[2] for p in points) / n,
+    )
+
+
 def test_squeeze_writes_deck_with_sets_and_surfaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -115,9 +137,110 @@ def test_squeeze_pushes_pad_on_outer_wall_towards_axis(
         assert math.degrees(math.atan2(y, x)) < 60.0
 
 
-def test_pull_is_not_implemented(
+def test_pull_writes_deck_with_sets_and_surfaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pull mode is accepted but not built yet."""
-    with pytest.raises(NotImplementedError, match="pull"):
-        run_builder(monkeypatch, tmp_path, "--mode", "pull")
+    """Pull mode writes the deck, its node sets and contact surfaces."""
+    run_builder(monkeypatch, tmp_path, "--mode", "pull")
+
+    deck = (tmp_path / "pull.inp").read_text()
+    for include in ("all.msh", "pad.msh", "sets.nam", "surfaces.sur"):
+        assert f"*INCLUDE, INPUT={include}" in deck
+        assert (tmp_path / include).is_file()
+    assert "Swall, Spad" in deck
+    sets = keyword_blocks(tmp_path / "sets.nam")
+    for name in ("Nsymx", "Nsymy", "Nanchor", "Nref"):
+        assert sets[f"*NSET, NSET={name}"]
+    assert surface_elements(tmp_path / "surfaces.sur", "Swall")
+    assert surface_elements(tmp_path / "surfaces.sur", "Spad")
+
+
+def wall_face_centres(
+    out: Path,
+) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
+    """Return (element centre, face centre) for each Swall face."""
+    nodes = node_coordinates(out / "all.msh")
+    elements = element_nodes(out / "all.msh")
+    rows = keyword_blocks(out / "surfaces.sur")[
+        "*SURFACE, NAME=Swall, TYPE=ELEMENT"
+    ]
+    centres = []
+    for row in rows:
+        eid, face = (v.strip() for v in row.split(","))
+        conn = elements[int(eid)]
+        corners = CCX_HEX_FACE_CORNERS[face]
+        centres.append(
+            (
+                mean_point([nodes[n] for n in conn]),
+                mean_point([nodes[conn[i]] for i in corners]),
+            )
+        )
+    return centres
+
+
+def test_pull_moves_finger_outward_against_inner_wall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contact faces face -x on the inner wall; the finger moves +x."""
+    run_builder(monkeypatch, tmp_path, "--mode", "pull", "--travel", "3")
+
+    deck = keyword_blocks(tmp_path / "pull.inp")
+    ref = keyword_blocks(tmp_path / "sets.nam")["*NSET, NSET=Nref"][0]
+    assert deck["*BOUNDARY"][-1] == f"{ref}, 1, 1, 3.05"
+    centres = wall_face_centres(tmp_path)
+    assert centres
+    for (ex, ey, ez), (fx, fy, _) in centres:
+        assert math.hypot(ex, ey) < 37.5
+        assert ez > 10.0
+        assert math.degrees(math.atan2(ey, ex)) < 60.0
+        assert fx < ex
+        assert math.hypot(fx, fy) < math.hypot(ex, ey)
+
+
+def test_pull_finger_spans_below_rim_to_above_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 8 mm finger reaches 8 mm below the rim top and past it."""
+    run_builder(monkeypatch, tmp_path, "--mode", "pull")
+
+    finger = node_coordinates(tmp_path / "pad.msh")
+    zs = [z for _, _, z in finger.values()]
+    assert min(zs) == pytest.approx(12.0)
+    assert max(zs) > 20.0
+    assert max(x for x, _, _ in finger.values()) == pytest.approx(36.45)
+    assert max(y for _, y, _ in finger.values()) == pytest.approx(8.0)
+
+
+@pytest.mark.parametrize("mode", ["squeeze", "pull"])
+def test_finger_elements_are_not_inverted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Every rigid finger C3D8 has positive volume at its first corner."""
+    run_builder(monkeypatch, tmp_path, "--mode", mode)
+
+    nodes = node_coordinates(tmp_path / "pad.msh")
+    rows = keyword_blocks(tmp_path / "pad.msh")[
+        "*ELEMENT, TYPE=C3D8, ELSET=Epad"
+    ]
+    for row in rows:
+        n1, n2, _, n4, n5 = (int(v) for v in row.split(",")[1:6])
+        a, b, c = (
+            [q - p for p, q in zip(nodes[n1], nodes[n], strict=True)]
+            for n in (n2, n4, n5)
+        )
+        cross = (
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        )
+        assert sum(x * y for x, y in zip(cross, c, strict=True)) > 0
+
+
+def test_pull_travel_defaults_to_40_mm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without --travel the finger pulls 40 mm past the gap."""
+    run_builder(monkeypatch, tmp_path, "--mode", "pull")
+
+    deck = keyword_blocks(tmp_path / "pull.inp")
+    assert deck["*BOUNDARY"][-1].endswith(", 1, 1, 40.05")
