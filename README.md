@@ -19,6 +19,29 @@ Deformation:
 
 <img src="./images/squeeze.gif" width="500">
 
+## Pull simulation
+
+The cap pulled open by two fingers hooked inside the rim (TPU 95A, max
+principal stress in MPa, scale capped at the 35 MPa tear threshold). The run
+stops converging at 33.3 mm of stretch (16.7 mm per finger) of the 80 mm asked
+for, once the cap has folded flat along the pull axis. Up to there neither tear
+threshold is crossed: the highest max principal stress is 12.1 MPa in the inner
+wall–floor corner under the finger, at 195 N per finger. This is an estimate
+from stress thresholds, not a fracture prediction. See
+[fea/README.md](./fea/README.md#pull-simulation).
+
+Mesh and boundary conditions:
+
+<img src="./images/pull-boundary-conditions.png" width="700">
+
+Deformation:
+
+<img src="./images/pull.gif" width="500">
+
+Force per finger against stretch (increase in finger-to-finger distance):
+
+<img src="./images/pull-force.png" width="500">
+
 ## Prerequisites
 Make sure you have `pip` and `python3` installed on your system. You can check by running on the command line:
 
