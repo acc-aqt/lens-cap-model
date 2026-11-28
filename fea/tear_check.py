@@ -77,7 +77,11 @@ class Frd:
     """Mesh and streamed nodal results of a CalculiX .frd file."""
 
     def __init__(self, path: Path, material: str = MATERIAL) -> None:
-        """Read the nodes and the nodes of elements made of ``material``."""
+        """Read the nodes and the nodes of elements made of ``material``.
+
+        The material name is matched ignoring case.
+
+        """
         self.path = path
         self.coordinates: dict[int, tuple[float, float, float]] = {}
         materials: dict[int, str] = {}
@@ -98,12 +102,20 @@ class Frd:
                     x, y, z = values(line)
                     self.coordinates[int(line[3:13])] = (x, y, z)
                 elif section == "3C" and line.startswith(" -1"):
-                    in_material = materials.get(int(line[23:28])) == material
+                    in_material = (
+                        materials.get(int(line[23:28]), "").upper()
+                        == material.upper()
+                    )
                 elif section == "3C" and in_material:
                     self.cap.update(
                         int(line[i : i + 10])
                         for i in range(3, len(line.rstrip()), 10)
                     )
+        if not self.cap:
+            raise ValueError(
+                f"No nodes of material {material} in {path}; its materials "
+                f"are {', '.join(sorted(set(materials.values())))}."
+            )
 
     def blocks(self, names: set[str]) -> Iterator[Block]:
         """Yield the cap's result blocks called one of ``names``."""

@@ -139,3 +139,22 @@ def test_tear_cli_needs_mode_for_other_dat_names(
     with pytest.raises(SystemExit):
         run(tear, str(tmp_path / "run.dat"))
     assert "--mode" in capsys.readouterr().err
+
+
+def test_material_name_is_matched_ignoring_case(tear: ModuleType) -> None:
+    """Ccx writes material names in capitals; --material tpu95a works."""
+    report = tear.check(
+        FIXTURES / "pull.dat", FIXTURES / "pull.frd", "pull", material="tpu95a"
+    )
+    assert report.max_principal.node == 2
+
+
+def test_unknown_material_is_an_error(tear: ModuleType) -> None:
+    """No cap nodes means a wrong --material, not a safe cap."""
+    with pytest.raises(ValueError, match=r"(?i)no nodes.*PLA.*TPU95A"):
+        tear.check(
+            FIXTURES / "pull.dat",
+            FIXTURES / "pull.frd",
+            "pull",
+            material="PLA",
+        )
