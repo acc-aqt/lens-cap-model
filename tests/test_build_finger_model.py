@@ -283,3 +283,22 @@ def test_default_output_folder_names_the_mode_and_non_default_cap(
     builder = load_builder()
     out = builder.default_out(builder.Cap(*dimensions), mode)
     assert out == BUILDER.parent / folder
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (1000.0, "1000."),
+        (200.0, "200."),
+        (1e6, "1000000."),
+        (1e7, "10000000."),
+        (2.5, "2.5"),
+        (0.01, "0.01"),
+        (1e-5, "1e-05"),
+    ],
+)
+def test_contact_stiffness_is_written_as_a_calculix_float(
+    value: float, text: str
+) -> None:
+    """No ``1e+06.``: whole numbers end in a point, others are plain."""
+    assert load_builder().ccx_float(value) == text

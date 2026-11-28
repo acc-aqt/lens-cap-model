@@ -508,6 +508,13 @@ def id_rows(ids: list[int]) -> list[str]:
     ]
 
 
+def ccx_float(value: float) -> str:
+    """Format a number as a CalculiX float: ``1000.``, ``2.5``, ``1e-05``."""
+    if value.is_integer():
+        return f"{int(value)}."
+    return repr(value)
+
+
 def step_controls(increments: Increments) -> str:
     """Return the ``*CONTROLS`` card raising the cutback limit, if set."""
     if increments.cutbacks is None:
@@ -547,7 +554,7 @@ def deck(finger: Finger, spring: int, anchor: int) -> str:
 {ANCHOR_STIFFNESS}
 *SURFACE INTERACTION, NAME=FINGER
 *SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR
-{finger.contact_stiffness:g}.
+{ccx_float(finger.contact_stiffness)}
 *FRICTION
 {finger.friction}, 100.
 *CONTACT PAIR, INTERACTION=FINGER, TYPE=SURFACE TO SURFACE
