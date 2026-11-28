@@ -302,3 +302,48 @@ def test_contact_stiffness_is_written_as_a_calculix_float(
 ) -> None:
     """No ``1e+06.``: whole numbers end in a point, others are plain."""
     assert load_builder().ccx_float(value) == text
+
+
+def make_load(builder: ModuleType, mode: str, **sizes: float) -> object:
+    """Return the default load of ``mode`` with some sizes changed."""
+    if mode == "pull":
+        pull = {"radius": 8.0, "depth": 8.0} | sizes
+        return builder.Pull(40.0, pull["radius"], pull["depth"], 0.5)
+    pad_height = sizes.get("pad_height", 15.0)
+    return builder.Squeeze(5.0, pad_height, 11.5, 12.0, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("dimensions", "mode", "sizes", "message"),
+    [
+        ((73.0, 1.8, 20.0), "squeeze", {}, "wall"),
+        ((73.0, 1.5, 20.0), "pull", {}, "wall"),
+        ((73.0, 2.0, 20.0), "pull", {"radius": 2.0}, "finger radius"),
+        ((73.0, 2.0, 20.0), "squeeze", {"pad_height": 20.5}, "pad height"),
+        ((73.0, 2.0, 20.0), "pull", {"depth": 18.0}, "finger depth"),
+        ((73.0, 2.0, 20.0), "pull", {"depth": 19.0}, "finger depth"),
+    ],
+)
+def test_build_rejects_geometry_it_cannot_mesh(
+    tmp_path: Path,
+    dimensions: tuple[float, float, float],
+    mode: str,
+    sizes: dict[str, float],
+    message: str,
+) -> None:
+    """Thin walls, a solid finger, an over-tall pad, a finger in the floor."""
+    builder = load_builder()
+    load = make_load(builder, mode, **sizes)
+    with pytest.raises(ValueError, match=f"(?i){message}"):
+        builder.build(builder.Cap(*dimensions), load, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_build_accepts_the_deepest_pull_finger_above_the_floor(
+    tmp_path: Path,
+) -> None:
+    """A finger reaching to just above the floor still builds."""
+    builder = load_builder()
+    load = make_load(builder, "pull", depth=17.5)
+    builder.build(builder.Cap(73.0, 2.0, 20.0), load, tmp_path)
+    assert (tmp_path / "pull.inp").is_file()

@@ -114,6 +114,7 @@ PULL_INCREMENTS = Increments(
     initial=0.005, maximum=0.01, count=2000, cutbacks=10
 )
 PULL_CONTACT_STIFFNESS = 200.0
+FINGER_SHELL = 2.0  # thickness of the meshed finger cylinder wall
 
 
 @dataclass(frozen=True)
@@ -384,7 +385,7 @@ def cylinder_mesh(
     nid = first_node
     for k in range(nz + 1):
         z = z0 + (z1 - z0) * k / nz
-        for i, radius in enumerate((pull.radius - 2.0, pull.radius)):
+        for i, radius in enumerate((pull.radius - FINGER_SHELL, pull.radius)):
             for j in range(n_arc + 1):
                 phi = arc * j / n_arc
                 ids[i, j, k] = nid
@@ -583,8 +584,34 @@ CDIS, CSTR
 """
 
 
+def validate(cap: Cap, load: Squeeze | Pull) -> None:
+    """Raise ValueError for a cap or finger that cannot be meshed."""
+    if cap.wall <= R_TOP_OUT + R_TOP_IN:
+        raise ValueError(
+            f"Wall ({cap.wall:g} mm) must be thicker than the rim fillets "
+            f"({R_TOP_OUT + R_TOP_IN:g} mm)."
+        )
+    if isinstance(load, Pull):
+        if load.radius <= FINGER_SHELL:
+            raise ValueError(
+                f"Finger radius ({load.radius:g} mm) must be larger than "
+                f"the finger shell thickness ({FINGER_SHELL:g} mm)."
+            )
+        if load.depth >= cap.height - cap.wall:
+            raise ValueError(
+                f"Finger depth ({load.depth:g} mm) must be less than the "
+                f"height above the floor ({cap.height - cap.wall:g} mm)."
+            )
+    elif load.pad_height > 2 * load.pad_radius:
+        raise ValueError(
+            f"Pad height ({load.pad_height:g} mm) must not exceed the pad "
+            f"face diameter ({2 * load.pad_radius:g} mm)."
+        )
+
+
 def build(cap: Cap, load: Squeeze | Pull, out: Path) -> None:
     """Mesh the cap, add the finger and sets, and write the deck to ``out``."""
+    validate(cap, load)
     out.mkdir(parents=True, exist_ok=True)
     (out / "cap.fbd").write_text(cap_fbd(cap))
     subprocess.run(  # noqa: S603
