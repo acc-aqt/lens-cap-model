@@ -263,3 +263,23 @@ def test_pull_step_is_finer_and_contact_softer_than_squeeze(
     behaviour = "*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR"
     assert pull[behaviour] == ["200."]
     assert squeeze[behaviour] == ["1000."]
+
+
+@pytest.mark.parametrize(
+    ("mode", "dimensions", "folder"),
+    [
+        ("squeeze", (73.0, 2.0, 20.0), "out-73"),
+        ("pull", (73.0, 2.0, 20.0), "out-73-pull"),
+        ("squeeze", (74.5, 2.0, 20.0), "out-74_5"),
+        ("pull", (73.0, 2.5, 20.0), "out-73-w2_5-pull"),
+        ("squeeze", (73.0, 2.0, 25.0), "out-73-h25"),
+        ("pull", (73.0, 3.0, 18.5), "out-73-w3-h18_5-pull"),
+    ],
+)
+def test_default_output_folder_names_the_mode_and_non_default_cap(
+    mode: str, dimensions: tuple[float, float, float], folder: str
+) -> None:
+    """Pull and squeeze builds of one cap never share a folder."""
+    builder = load_builder()
+    out = builder.default_out(builder.Cap(*dimensions), mode)
+    assert out == BUILDER.parent / folder

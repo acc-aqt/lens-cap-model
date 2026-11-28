@@ -33,7 +33,9 @@ cgx squeeze.frd squeeze.inp                           # view the results
 `build_finger_model.py -h` lists the options (load case, output folder, cap
 size, travel, pad position, friction). `--mode squeeze` is the default.
 
-`--mode pull` writes `pull.inp`; see [Pull simulation](#pull-simulation). The
+`--mode pull` writes `pull.inp` to `out-73-pull/`; see
+[Pull simulation](#pull-simulation). The default folder also names the wall and
+height when they are not the defaults, e.g. `out-73-w2_5-h25-pull/`. The
 builder expects cgx at `~/src/cgx/CalculiX/cgx_2.24/src/cgx`. The finger force
 in `force_deflection.csv` is for one finger, already doubled from the half-pad
 in the quarter model.
@@ -76,14 +78,11 @@ over a lens that is too large or pulled off by the rim.
 ### Run
 
 ```sh
-../.venv/bin/python build_finger_model.py --mode pull --out out-73-pull
+../.venv/bin/python build_finger_model.py --mode pull   # writes out-73-pull/
 cd out-73-pull && ccx -i pull                         # about 6 minutes
 ../../.venv/bin/python ../tear_check.py --mode pull pull.dat   # CSV, plot, tear thresholds
 cgx pull.frd pull.inp                                 # view the results
 ```
-
-Write the pull model to its own folder (`--out`): pull and squeeze share the
-mesh and set file names.
 
 ### Results (73 mm cap)
 

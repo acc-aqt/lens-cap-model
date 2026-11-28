@@ -30,6 +30,10 @@ POISSON = 0.48
 
 TOL = 1e-6
 
+DEFAULT_ID = 73.0
+DEFAULT_WALL = 2.0
+DEFAULT_HEIGHT = 20.0
+
 # Grounded z spring at the floor centre: removes the free z translation
 # before the fingers grip, without carrying load afterwards.
 ANCHOR_STIFFNESS = 0.01
@@ -642,6 +646,27 @@ def build(cap: Cap, load: Squeeze | Pull, out: Path) -> None:
     )
 
 
+def tag(value: float) -> str:
+    """Format a dimension for a folder name: 74.5 -> 74_5."""
+    return f"{value:g}".replace(".", "_")
+
+
+def default_out(cap: Cap, mode: str) -> Path:
+    """Return the output folder for ``mode``, e.g. ``fea/out-73-pull``.
+
+    Wall and height appear only when they differ from the defaults.
+
+    """
+    parts = [f"out-{tag(cap.inner_diameter)}"]
+    if cap.wall != DEFAULT_WALL:
+        parts.append(f"w{tag(cap.wall)}")
+    if cap.height != DEFAULT_HEIGHT:
+        parts.append(f"h{tag(cap.height)}")
+    if mode != "squeeze":
+        parts.append(mode)
+    return Path(__file__).parent / "-".join(parts)
+
+
 def main() -> None:
     """Parse arguments and build the model."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -652,16 +677,19 @@ def main() -> None:
         help="Load case",
     )
     parser.add_argument(
-        "--out", type=Path, help="Output folder (default: fea/out-<id>)"
+        "--out",
+        type=Path,
+        help="Output folder (default: fea/out-<id>, plus -w<wall> and "
+        "-h<height> if not the defaults, plus -pull for pull)",
     )
     parser.add_argument(
-        "--id", type=float, default=73.0, help="Inner diameter (mm)"
+        "--id", type=float, default=DEFAULT_ID, help="Inner diameter (mm)"
     )
     parser.add_argument(
-        "--wall", type=float, default=2.0, help="Wall thickness (mm)"
+        "--wall", type=float, default=DEFAULT_WALL, help="Wall thickness (mm)"
     )
     parser.add_argument(
-        "--height", type=float, default=20.0, help="Height (mm)"
+        "--height", type=float, default=DEFAULT_HEIGHT, help="Height (mm)"
     )
     parser.add_argument(
         "--travel",
@@ -710,9 +738,7 @@ def main() -> None:
             args.pad_half_width,
             args.friction,
         )
-    tag = f"{args.id:g}".replace(".", "_")
-    out = args.out or Path(__file__).parent / f"out-{tag}"
-    build(cap, load, out)
+    build(cap, load, args.out or default_out(cap, args.mode))
 
 
 if __name__ == "__main__":
