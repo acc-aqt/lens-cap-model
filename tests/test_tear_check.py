@@ -112,3 +112,30 @@ def test_tear_cli_reports_thresholds_that_are_not_crossed(
     assert "szz > 20 MPa: not reached, highest at increment 3," in report
     assert plot.read_bytes()[:4] == b"\x89PNG"
     assert (tmp_path / "curve.csv").is_file()
+
+
+def test_tear_cli_takes_the_mode_from_the_dat_file_name(
+    tear: ModuleType,
+    run: Callable[..., None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """pull.dat without --mode reports stretch, not squeeze."""
+    for name in ("pull.dat", "pull.frd"):
+        (tmp_path / name).write_text((FIXTURES / name).read_text())
+    run(tear, str(tmp_path / "pull.dat"))
+    assert (tmp_path / "force_stretch.csv").is_file()
+    assert "stretch 2.00 mm" in capsys.readouterr().out
+
+
+def test_tear_cli_needs_mode_for_other_dat_names(
+    tear: ModuleType,
+    run: Callable[..., None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A .dat not called pull or squeeze needs --mode."""
+    (tmp_path / "run.dat").write_text((FIXTURES / "pull.dat").read_text())
+    with pytest.raises(SystemExit):
+        run(tear, str(tmp_path / "run.dat"))
+    assert "--mode" in capsys.readouterr().err

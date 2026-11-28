@@ -40,8 +40,8 @@ builder expects cgx at `~/src/cgx/CalculiX/cgx_2.24/src/cgx`. The finger force
 in `force_deflection.csv` is for one finger, already doubled from the half-pad
 in the quarter model.
 
-Both scripts take `--mode squeeze|pull` (default squeeze); pull runs write
-`force_stretch.csv`. `tear_check.py` also reads the run's `.frd` and reports
+Both scripts take `--mode squeeze|pull`; without it the mode comes from the
+file name (`squeeze.dat` or `pull.dat`). Pull runs write `force_stretch.csv`. `tear_check.py` also reads the run's `.frd` and reports
 the first increment where the cap's max principal stress exceeds
 `--max-principal` (35 MPa) and σzz exceeds `--szz` (17 MPa), plus the peak
 strain, and writes a plot PNG next to the CSV. It needs the `fea` extra

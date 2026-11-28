@@ -19,6 +19,7 @@ from force_deflection import (
     GAP,
     add_curve_arguments,
     default_csv,
+    parse_curve_args,
     read_curve,
     write_csv,
 )
@@ -323,7 +324,7 @@ def main() -> None:
     parser.add_argument(
         "--plot", type=Path, help="PNG path (default: next to the .dat)"
     )
-    args = parser.parse_args()
+    args = parse_curve_args(parser)
     csv = args.csv or default_csv(args.dat, args.mode)
     curve = read_curve(args.dat, args.mode, args.gap)
     report = check(

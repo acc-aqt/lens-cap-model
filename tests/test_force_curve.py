@@ -47,3 +47,30 @@ def test_pull_cli_writes_force_stretch_csv(
         "2.0000,3.0000\n"
         "6.0000,8.0000\n"
     )
+
+
+def test_mode_defaults_to_the_dat_file_name(
+    fea: ModuleType, run: Callable[..., None], tmp_path: Path
+) -> None:
+    """pull.dat without --mode is read as a pull run."""
+    dat = tmp_path / "pull.dat"
+    dat.write_text((FIXTURES / "pull.dat").read_text())
+    run(fea, str(dat))
+    assert (tmp_path / "force_stretch.csv").is_file()
+    assert not (tmp_path / "force_deflection.csv").exists()
+
+
+def test_mode_is_required_for_other_dat_names(
+    fea: ModuleType,
+    run: Callable[..., None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A .dat not called pull or squeeze needs --mode."""
+    dat = tmp_path / "run.dat"
+    dat.write_text((FIXTURES / "pull.dat").read_text())
+    with pytest.raises(SystemExit):
+        run(fea, str(dat))
+    assert "--mode" in capsys.readouterr().err
+    run(fea, str(dat), "--mode", "pull")
+    assert (tmp_path / "force_stretch.csv").is_file()

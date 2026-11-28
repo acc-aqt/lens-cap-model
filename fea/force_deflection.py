@@ -65,8 +65,7 @@ def add_curve_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--mode",
         choices=sorted(DIRECTION),
-        default="squeeze",
-        help="load case of the run (default: %(default)s)",
+        help="load case of the run (default: the .dat name, pull or squeeze)",
     )
     parser.add_argument(
         "--gap",
@@ -76,6 +75,19 @@ def add_curve_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def parse_curve_args(parser: argparse.ArgumentParser) -> argparse.Namespace:
+    """Parse the arguments, taking the mode from the .dat name if not given."""
+    args = parser.parse_args()
+    if args.mode is None:
+        if args.dat.stem not in DIRECTION:
+            parser.error(
+                f"cannot tell the load case from {args.dat.name}: "
+                f"pass --mode {'|'.join(sorted(DIRECTION))}"
+            )
+        args.mode = args.dat.stem
+    return args
+
+
 def main() -> None:
     """Print the curve as CSV and write it next to the .dat file."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -83,7 +95,7 @@ def main() -> None:
         "dat", type=Path, help="Path to squeeze.dat or pull.dat"
     )
     add_curve_arguments(parser)
-    args = parser.parse_args()
+    args = parse_curve_args(parser)
     csv = default_csv(args.dat, args.mode)
     write_csv(csv, args.mode, read_curve(args.dat, args.mode, args.gap))
     print(csv.read_text(), end="")
