@@ -22,13 +22,15 @@ Simulates squeezing the elastomer lens cap between two fingers.
 ## Run
 
 ```sh
-../.venv/bin/python build_squeeze_model.py            # writes out-73/
+../.venv/bin/python build_finger_model.py --mode squeeze   # writes out-73/
 cd out-73 && ccx -i squeeze                           # a few minutes
 ../../.venv/bin/python ../force_deflection.py squeeze.dat   # force_deflection.csv
 cgx squeeze.frd squeeze.inp                           # view the results
 ```
 
-`build_squeeze_model.py -h` lists the options (cap size, travel, pad position,
-friction). It expects cgx at `~/src/cgx/CalculiX/cgx_2.24/src/cgx`. The finger
-force in `force_deflection.csv` is for one finger, already doubled from the
-half-pad in the quarter model.
+`build_finger_model.py -h` lists the options (load case, output folder, cap
+size, travel, pad position, friction). `--mode squeeze` is the default; `--mode
+pull` is not implemented yet. It expects cgx at
+`~/src/cgx/CalculiX/cgx_2.24/src/cgx`. The finger force in
+`force_deflection.csv` is for one finger, already doubled from the half-pad in
+the quarter model.
