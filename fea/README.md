@@ -29,8 +29,16 @@ cgx squeeze.frd squeeze.inp                           # view the results
 ```
 
 `build_finger_model.py -h` lists the options (load case, output folder, cap
-size, travel, pad position, friction). `--mode squeeze` is the default; `--mode
-pull` is not implemented yet. It expects cgx at
+size, travel, pad position, friction). `--mode squeeze` is the default.
+
+`--mode pull` writes `pull.inp`: a rigid upright finger cylinder inside the rim
+at +x, starting 0.05 mm from the inner wall and moving +x by that gap plus
+`--travel` (default 40 mm in pull mode, 5 mm in squeeze mode). It reaches from
+`--finger-depth` mm below the rim top (default 8) to 4 mm above it, has radius
+`--finger-radius` (default 8 mm) and grips the inner-wall faces facing −x within
+60° of the finger with friction `--friction` (default 0.5). Results are written
+every increment, so a run that stops early is still usable. The builder expects
+cgx at
 `~/src/cgx/CalculiX/cgx_2.24/src/cgx`. The finger force in
 `force_deflection.csv` is for one finger, already doubled from the half-pad in
 the quarter model.
