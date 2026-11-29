@@ -60,11 +60,14 @@ over a lens that is too large or pulled off by the rim.
 - **Finger:** a rigid upright cylinder, radius `--finger-radius` (8 mm), meshed
   as a 2 mm shell over half its circumference (the quarter model holds half of
   the finger). It starts 0.05 mm from the inner wall at +x and reaches from
-  `--finger-depth` mm below the rim top (8 mm, so z = 12) to 15 mm above it, so
-  the tilting wall can slide up it without slipping off its end. Only its x
-  motion is free; it moves +x by the gap plus `--travel` (40 mm).
+  `--finger-depth` mm below the rim top (8 mm by default) to 15 mm above it, so
+  the tilting wall can slide up it without slipping off its end. Its lowest
+  3 mm is a rounded tip, so the wall never meets a sharp finger edge. Only its
+  x motion is free; it moves +x by the gap plus `--travel` (40 mm).
 - **Contact:** surface-to-surface with friction `--friction` (μ = 0.5) on the
-  inner-wall faces that face −x within 60° of the finger. The
+  inner-wall faces that face −x within 60° of the finger, over the whole
+  inner wall and fillet above the floor, so the wall below the fingertip
+  cannot wrap round it unresisted. The
   pressure-overclosure slope is 200 MPa/mm, softer than the squeeze's
   1000 MPa/mm: with the stiffer slope the run stopped converging at 11.5 mm of
   travel, when the wall above the finger wraps onto it.
@@ -78,32 +81,41 @@ over a lens that is too large or pulled off by the rim.
 ### Run
 
 ```sh
-../.venv/bin/python build_finger_model.py --mode pull   # writes out-73-pull/
-cd out-73-pull && ccx -i pull                         # about 6 minutes
+../.venv/bin/python build_finger_model.py --mode pull --finger-depth 11 \
+    --out out-73-pull-tip-below   # straight part from z = 12, tip down to z = 9
+cd out-73-pull-tip-below && ccx -i pull               # about 12 minutes
 ../../.venv/bin/python ../tear_check.py --mode pull pull.dat   # CSV, plot, tear thresholds
 cgx pull.frd pull.inp                                 # view the results
 ```
 
 ### Results (73 mm cap)
 
-The run stops converging after 43 increments, at 16.7 mm of travel (33.3 mm
+The run (`--finger-depth 11`: straight finger from z = 12, rounded tip down to
+z = 9) stops converging after 40 increments, at 15.5 mm of travel (30.9 mm
 stretch) of the 40 mm asked for. Instead of ovalising, the cap folds along the
-pull axis like a taco: by the last increment the inner rim at ±y is 4.4 mm
-from the axis, and the contact pressure under the finger rises sharply. The
-stretching stage after the fold is not reached.
+pull axis like a taco, and the run stops where the whole cap snaps as it folds.
+The stretching stage after the fold is not reached.
 
 `tear_check.py --mode pull` on that run:
 
 ```
-max principal stress > 35 MPa: not reached, highest at increment 43, stretch 33.34 mm, force 195.39 N, peak 12.1 MPa at node 2 at (36.39, 0.00, 2.40)
-szz > 17 MPa: not reached, highest at increment 43, stretch 33.34 mm, force 195.39 N, peak 7.91 MPa at node 2927 at (37.76, 7.51, 13.67)
-peak strain: increment 43, stretch 33.34 mm, force 195.39 N, peak 0.558 at node 2697 at (36.40, 2.69, 13.67)
+max principal stress > 35 MPa: not reached, highest at increment 38, stretch 29.34 mm, force 75.29 N, peak 7.5 MPa at node 2566 at (38.08, 5.65, 15.70)
+szz > 17 MPa: not reached, highest at increment 39, stretch 30.14 mm, force 76.71 N, peak 5.52 MPa at node 2570 at (37.76, 7.51, 15.70)
+peak strain: increment 40, stretch 30.94 mm, force 76.41 N, peak 0.25 at node 1754 at (38.08, 5.65, 19.10)
 ```
 
-Neither tear threshold is crossed up to 33.3 mm stretch and 195 N per finger.
-The highest max principal stress, 12.1 MPa, is in the inner wall–floor corner
-under the finger; the highest σzz, 7.91 MPa, is in the outer wall at the height
-of the finger's lower end.
+Neither tear threshold is crossed up to 30.9 mm stretch; the force peaks at
+76.7 N per finger at 30.1 mm. The highest max principal stress, 7.5 MPa, and
+the highest σzz, 5.52 MPa, are on the outer wall surface beside the finger,
+3.7 mm above the straight part's lower end.
+
+An earlier run had an open, square-ended finger at z = 12 and contact only on
+the wall down to 2 mm below it. From about 8 mm of travel the wall wrapped
+round that sharp edge and passed through the finger (up to 5 mm deep at
+16.7 mm of travel). Its force matched this run's up to about 20 mm of stretch
+and then rose far higher (123 N against 70 N at 28 mm, 195 N at its last
+increment), and its stress peaks (12.1 MPa max principal, 7.91 MPa σzz at the
+finger's lower end) were artefacts of that edge.
 
 This is an estimate of where the cap tears, based on two stress thresholds
 from generic TPU 95A datasheets, not a fracture prediction. The model does not
@@ -112,6 +124,7 @@ folded cap's two sides would touch each other soon after the last increment,
 which the model does not include.
 
 Media in `../images/`: `pull.gif` (max principal stress, scale capped at
-35 MPa, whole cap mirrored, true scale), `pull-boundary-conditions.png` and
-`pull-force.png` (the force–stretch plot from `tear_check.py`). An MP4 copy of
-the animation stays in `out-73-pull/video/`.
+8 MPa, whole cap mirrored, true scale, rendered with cgx from
+`out-73-pull-tip-below/video/frames.fbd`), `pull-boundary-conditions.png`
+(cgx views and `out-73-pull-tip-below/bc/compose.sh`) and `pull-force.png`
+(the force–stretch plot from `tear_check.py`).

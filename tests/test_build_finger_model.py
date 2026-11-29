@@ -181,7 +181,7 @@ def wall_face_centres(
 def test_pull_moves_finger_outward_against_inner_wall(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Contact faces face -x on the inner wall; the finger moves +x."""
+    """Contact faces face -x on the inner wall and fillet; finger moves +x."""
     run_builder(monkeypatch, tmp_path, "--mode", "pull", "--travel", "3")
 
     deck = keyword_blocks(tmp_path / "pull.inp")
@@ -191,7 +191,7 @@ def test_pull_moves_finger_outward_against_inner_wall(
     assert centres
     for (ex, ey, ez), (fx, fy, _) in centres:
         assert math.hypot(ex, ey) < 37.5
-        assert ez > 10.0
+        assert ez > 1.0
         assert math.degrees(math.atan2(ey, ex)) < 60.0
         assert fx < ex
         assert math.hypot(fx, fy) < math.hypot(ex, ey)
@@ -347,3 +347,42 @@ def test_build_accepts_the_deepest_pull_finger_above_the_floor(
     load = make_load(builder, "pull", depth=17.5)
     builder.build(builder.Cap(73.0, 2.0, 20.0), load, tmp_path)
     assert (tmp_path / "pull.inp").is_file()
+
+
+def test_dynamic_pull_ramps_finger_in_an_hht_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--dynamic`` swaps ``*STATIC`` for ``*DYNAMIC``, densities, ramp."""
+    run_builder(
+        monkeypatch, tmp_path, "--mode", "pull", "--dynamic", "--step-time=2"
+    )
+
+    deck = keyword_blocks(tmp_path / "pull.inp")
+    assert "*STATIC" not in deck
+    assert deck["*DYNAMIC, ALPHA=-0.05"] == ["0.01, 2., 2e-06, 0.02"]
+    assert deck["*DENSITY"] == ["1.2e-09", "7.85e-09"]
+    assert deck["*AMPLITUDE, NAME=RAMP"] == ["0., 0.", "2., 1."]
+    assert deck["*BOUNDARY, AMPLITUDE=RAMP"][0].endswith(", 1, 1, 40.05")
+    assert deck["*EL PRINT, ELSET=Eall, TOTALS=ONLY, FREQUENCY=1"] == [
+        "ELSE, ELKE"
+    ]
+
+
+def test_static_deck_has_no_dynamic_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without --dynamic the deck stays static, with no density or ramp."""
+    run_builder(monkeypatch, tmp_path, "--mode", "pull")
+
+    deck = (tmp_path / "pull.inp").read_text()
+    assert "*STATIC" in deck
+    for card in ("*DYNAMIC", "*DENSITY", "*AMPLITUDE", "ELKE"):
+        assert card not in deck
+
+
+def test_dynamic_output_folder_ends_in_dyn() -> None:
+    """A dynamic build never overwrites the static run's folder."""
+    builder = load_builder()
+    cap = builder.Cap(73.0, 2.0, 20.0)
+    out = builder.default_out(cap, "pull", dynamic=True)
+    assert out == BUILDER.parent / "out-73-pull-dyn"

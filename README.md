@@ -22,12 +22,14 @@ Deformation:
 ## Pull simulation
 
 The cap pulled open by two fingers hooked inside the rim (TPU 95A, max
-principal stress in MPa, scale capped at the 35 MPa tear threshold). The run
-stops converging at 33.3 mm of stretch (16.7 mm per finger) of the 80 mm asked
-for, once the cap has folded flat along the pull axis. Up to there neither tear
-threshold is crossed: the highest max principal stress is 12.1 MPa in the inner
-wall–floor corner under the finger, at 195 N per finger. This is an estimate
-from stress thresholds, not a fracture prediction. See
+principal stress in MPa, scale capped at 8 MPa). The finger has a rounded tip
+and the whole inner wall is in contact, so the wall cannot wrap round a sharp
+finger edge. The run stops converging at 30.9 mm of stretch (15.5 mm per
+finger) of the 80 mm asked for, once the cap snaps as it folds along the pull
+axis. Up to there neither tear threshold is crossed: the highest max principal
+stress is 7.5 MPa on the outer wall beside the finger, and the force peaks at
+77 N per finger. This is an estimate from stress thresholds, not a fracture
+prediction. See
 [fea/README.md](./fea/README.md#pull-simulation).
 
 Mesh and boundary conditions:
