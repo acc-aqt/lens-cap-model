@@ -115,6 +115,27 @@ PULL_INCREMENTS = Increments(
 )
 PULL_CONTACT_STIFFNESS = 200.0
 FINGER_SHELL = 2.0  # thickness of the meshed finger cylinder wall
+# Rounded fingertip: height, latitude rings, lowest meshed latitude
+FINGER_TIP = 3.0
+TIP_LEVELS = 6
+TIP_ANGLE_DEG = 80.0
+
+# Implicit dynamics (HHT-alpha). Densities in t/mm^3 for mm, N, s.
+#
+# Kept as an experiment: in CalculiX 2.24 no --dynamic pull run got past
+# its first ~10 ms, so it cannot carry the pull past the fold snap.
+# - After a static contact step: at the start of a dynamic step ccx works
+#   out initial accelerations without the contact springs, so any contact
+#   preload turns into huge accelerations (nodes jump ~36 mm). *DYNAMIC
+#   has no option to skip this.
+# - From unloaded: the cap ovalises so softly (~0.3 N/mm) that the contact
+#   nodes chatter between open and closed. ALPHA down to -1/3, contact
+#   stiffness 50-200 MPa/mm, *CONTROLS and *CONTACT DAMPING did not help.
+# Explicit dynamics or another solver may get past the snap.
+TPU_DENSITY = 1.2e-9
+PAD_DENSITY = 7.85e-9
+HHT_ALPHA = -0.05
+DEFAULT_STEP_TIME = 1.0
 
 
 @dataclass(frozen=True)
@@ -288,10 +309,14 @@ def inner_wall_faces(
     nodes: dict[int, tuple[float, ...]],
     elements: dict[int, list[int]],
     cap: Cap,
-    pull: Pull,
 ) -> list[tuple[int, int]]:
-    """Return inner-wall and inner-rim faces facing the finger (-x)."""
-    z_lo = cap.height - pull.depth - 2.0
+    """Return inner-wall and inner-rim faces facing the finger (-x).
+
+    The whole inner wall above the floor counts, so the wall below the
+    fingertip cannot wrap round it unresisted.
+
+    """
+    z_lo = cap.wall
     selected = []
     for eid, face in free_faces(elements):
         fc, d = outward_direction(nodes, elements[eid], face)
@@ -365,6 +390,37 @@ def pad_contact_faces(
     return selected
 
 
+def finger_levels(
+    z0: float, z1: float, radius: float
+) -> list[tuple[float, float, float, float]]:
+    """Return (inner r, inner z, outer r, outer z) of each finger mesh ring.
+
+    From the tip at ``z0`` up: a rounded tip ``FINGER_TIP`` tall, then the
+    straight cylinder to ``z1``. The tip spans the latitudes up to
+    ``TIP_ANGLE_DEG`` below its equator, leaving a small hole at its pole.
+
+    """
+    z_tip = z0 + FINGER_TIP
+    top = math.radians(TIP_ANGLE_DEG)
+    levels = []
+    for k in range(TIP_LEVELS, 0, -1):
+        theta = top * k / TIP_LEVELS
+        drop = math.sin(theta) / math.sin(top)
+        levels.append(
+            (
+                (radius - FINGER_SHELL) * math.cos(theta),
+                z_tip - (FINGER_TIP - FINGER_SHELL) * drop,
+                radius * math.cos(theta),
+                z_tip - FINGER_TIP * drop,
+            )
+        )
+    nz = round(z1 - z_tip)
+    for k in range(nz + 1):
+        z = z_tip + (z1 - z_tip) * k / nz
+        levels.append((radius - FINGER_SHELL, z, radius, z))
+    return levels
+
+
 def cylinder_mesh(
     cap: Cap, pull: Pull, first_node: int, first_element: int
 ) -> tuple[dict[int, tuple[float, ...]], dict[int, list[int]], int, int]:
@@ -372,20 +428,21 @@ def cylinder_mesh(
 
     The finger is a 2 mm thick shell of the cylinder half at y >= 0, from the
     inner wall side (+x) round to slightly past -x of its axis, so the wall can
-    wrap round it. The quarter model holds half of the finger.
+    wrap round it. The quarter model holds half of the finger. It ends in a
+    rounded tip, so the wall never meets a sharp finger edge.
 
     """
     cx = cap.r_in - pull.gap - pull.radius
     z0 = cap.height - pull.depth
     z1 = cap.height + pull.above_rim
-    n_arc, nz = 20, round(z1 - z0)
+    levels = finger_levels(z0, z1, pull.radius)
+    n_arc = 20
     arc = math.radians(100.0)
     ids: dict[tuple[int, int, int], int] = {}
     nodes: dict[int, tuple[float, ...]] = {}
     nid = first_node
-    for k in range(nz + 1):
-        z = z0 + (z1 - z0) * k / nz
-        for i, radius in enumerate((pull.radius - FINGER_SHELL, pull.radius)):
+    for k, (r_in, z_in, r_out, z_out) in enumerate(levels):
+        for i, (radius, z) in enumerate(((r_in, z_in), (r_out, z_out))):
             for j in range(n_arc + 1):
                 phi = arc * j / n_arc
                 ids[i, j, k] = nid
@@ -398,7 +455,7 @@ def cylinder_mesh(
     elements: dict[int, list[int]] = {}
     eid = first_element
     for j in range(n_arc):
-        for k in range(nz):
+        for k in range(len(levels) - 1):
             elements[eid] = [
                 ids[0, j, k],
                 ids[0, j + 1, k],
@@ -420,14 +477,23 @@ def cylinder_contact_faces(
     nodes: dict[int, tuple[float, ...]],
     elements: dict[int, list[int]],
     axis_x: float,
+    z_tip: float,
 ) -> list[tuple[int, int]]:
-    """Return the finger faces on the outside of the cylinder."""
+    """Return the finger faces on the outside of the cylinder and its tip.
+
+    Outside means facing away from the axis, or below ``z_tip`` away from the
+    tip's centre on the axis.
+
+    """
     selected = []
     for eid, face in free_faces(elements):
         fc, d = outward_direction(nodes, elements[eid], face)
-        rx, ry = fc[0] - axis_x, fc[1]
-        r = math.hypot(rx, ry)
-        if (d[0] * rx + d[1] * ry) / r > MIN_OUTWARD:
+        v = (fc[0] - axis_x, fc[1], min(fc[2] - z_tip, 0.0))
+        length = math.sqrt(sum(c * c for c in v))
+        if (
+            sum(a * b for a, b in zip(d, v, strict=True)) / length
+            > MIN_OUTWARD
+        ):
             selected.append((eid, face))
     return selected
 
@@ -449,9 +515,12 @@ def pull_finger(
         elements=finger_elements,
         ref=ref,
         rot=rot,
-        cap_faces=inner_wall_faces(nodes, elements, cap, pull),
+        cap_faces=inner_wall_faces(nodes, elements, cap),
         finger_faces=cylinder_contact_faces(
-            finger_nodes, finger_elements, cap.r_in - pull.gap - pull.radius
+            finger_nodes,
+            finger_elements,
+            cap.r_in - pull.gap - pull.radius,
+            cap.height - pull.depth + FINGER_TIP,
         ),
         x_displacement=pull.travel + pull.gap,
         friction=pull.friction,
@@ -526,13 +595,104 @@ def step_controls(increments: Increments) -> str:
     )
 
 
-def deck(finger: Finger, spring: int, anchor: int) -> str:
-    """Return the root CalculiX deck."""
+def density(value: float, step_time: float | None) -> str:
+    """Return the ``*DENSITY`` card for a dynamic step, else nothing."""
+    if step_time is None:
+        return ""
+    return f"*DENSITY\n{value}\n"
+
+
+def linear_ramp(step_time: float) -> str:
+    """Return an amplitude rising linearly from 0 to 1 over the step.
+
+    A dynamic step applies a boundary value at once unless an amplitude says
+    otherwise.
+
+    """
+    return f"*AMPLITUDE, NAME=RAMP\n0., 0.\n{ccx_float(step_time)}, 1.\n"
+
+
+def dynamic_procedure(increments: Increments, step_time: float) -> str:
+    """Return the ``*DYNAMIC`` card with increments scaled to ``step_time``."""
+    t = step_time
+    return (
+        f"*DYNAMIC, ALPHA={HHT_ALPHA}\n"
+        f"{increments.initial * t:g}, {ccx_float(t)}, {1e-6 * t:g}, "
+        f"{increments.maximum * t:g}\n"
+    )
+
+
+def boundary(ref: int, x_displacement: float, amplitude: str = "") -> str:
+    """Return the ``*BOUNDARY`` card moving the finger to ``x_displacement``."""
+    option = f", AMPLITUDE={amplitude}" if amplitude else ""
+    return f"*BOUNDARY{option}\n{ref}, 1, 1, {x_displacement}\n"
+
+
+def step(header: str, motion: str, energy: bool = False) -> str:
+    """Return one ``*STEP`` with the finger motion and the output requests."""
+    energy_print = (
+        "*EL PRINT, ELSET=Eall, TOTALS=ONLY, FREQUENCY=1\nELSE, ELKE\n"
+        if energy
+        else ""
+    )
+    return f"""\
+{header}{motion}*NODE PRINT, NSET=Nref, FREQUENCY=1
+U, RF
+*NODE PRINT, NSET=Nanchor, FREQUENCY=1
+U
+{energy_print}*NODE FILE
+U, RF
+*EL FILE
+S, E
+*CONTACT FILE
+CDIS, CSTR
+*END STEP
+"""
+
+
+def static_steps(finger: Finger) -> str:
+    """Return the single static step over the whole travel."""
+    inc = finger.increments
+    header = (
+        f"*STEP, NLGEOM, INC={inc.count}\n"
+        + step_controls(inc)
+        + f"*STATIC\n{inc.initial}, 1., 1e-6, {inc.maximum}\n"
+    )
+    return step(header, boundary(finger.ref, finger.x_displacement))
+
+
+def dynamic_steps(finger: Finger, step_time: float) -> str:
+    """Return the dynamic step over the travel, the finger at constant speed.
+
+    The finger closes the gap within the first increment, as in the static
+    step. A smooth start would leave the cap nearly unloaded for many
+    increments, where the convergence check, relative to the average force,
+    keeps cutting back.
+
+    """
+    inc = finger.increments
+    header = (
+        f"*STEP, NLGEOM, INC={inc.count}\n"
+        + step_controls(inc)
+        + dynamic_procedure(inc, step_time)
+    )
+    motion = boundary(finger.ref, finger.x_displacement, amplitude="RAMP")
+    return linear_ramp(step_time) + step(header, motion, energy=True)
+
+
+def deck(
+    finger: Finger, spring: int, anchor: int, step_time: float | None = None
+) -> str:
+    """Return the root CalculiX deck, dynamic over ``step_time`` s if given."""
     shear = YOUNGS / (2 * (1 + POISSON))
     bulk = YOUNGS / (3 * (1 - 2 * POISSON))
     c10 = shear / 2
     d1 = 2 / bulk
-    inc = finger.increments
+    steps = (
+        static_steps(finger)
+        if step_time is None
+        else dynamic_steps(finger, step_time)
+    )
     return f"""\
 ** {finger.title}
 *INCLUDE, INPUT=all.msh
@@ -542,11 +702,11 @@ def deck(finger: Finger, spring: int, anchor: int) -> str:
 *MATERIAL, NAME=TPU95A
 *HYPERELASTIC, NEO HOOKE
 {c10:.4f}, {d1:.5f}
-*SOLID SECTION, ELSET=Eall, MATERIAL=TPU95A
+{density(TPU_DENSITY, step_time)}*SOLID SECTION, ELSET=Eall, MATERIAL=TPU95A
 *MATERIAL, NAME=PAD
 *ELASTIC
 210000., 0.3
-*SOLID SECTION, ELSET=Epad, MATERIAL=PAD
+{density(PAD_DENSITY, step_time)}*SOLID SECTION, ELSET=Epad, MATERIAL=PAD
 *RIGID BODY, NSET=Npad, REF NODE={finger.ref}, ROT NODE={finger.rot}
 *ELEMENT, TYPE=SPRING1, ELSET=Eanchor
 {spring}, {anchor}
@@ -565,23 +725,7 @@ Nsymx, 1, 1
 Nsymy, 2, 2
 {finger.ref}, 2, 3
 {finger.rot}, 1, 3
-*STEP, NLGEOM, INC={inc.count}
-{step_controls(inc)}*STATIC
-{inc.initial}, 1., 1e-6, {inc.maximum}
-*BOUNDARY
-{finger.ref}, 1, 1, {finger.x_displacement}
-*NODE PRINT, NSET=Nref, FREQUENCY=1
-U, RF
-*NODE PRINT, NSET=Nanchor, FREQUENCY=1
-U
-*NODE FILE
-U, RF
-*EL FILE
-S, E
-*CONTACT FILE
-CDIS, CSTR
-*END STEP
-"""
+{steps}"""
 
 
 def validate(cap: Cap, load: Squeeze | Pull) -> None:
@@ -609,8 +753,17 @@ def validate(cap: Cap, load: Squeeze | Pull) -> None:
         )
 
 
-def build(cap: Cap, load: Squeeze | Pull, out: Path) -> None:
-    """Mesh the cap, add the finger and sets, and write the deck to ``out``."""
+def build(
+    cap: Cap,
+    load: Squeeze | Pull,
+    out: Path,
+    step_time: float | None = None,
+) -> None:
+    """Mesh the cap, add the finger and sets, and write the deck to ``out``.
+
+    With ``step_time`` the step is implicit dynamic over that many seconds.
+
+    """
     validate(cap, load)
     out.mkdir(parents=True, exist_ok=True)
     (out / "cap.fbd").write_text(cap_fbd(cap))
@@ -671,7 +824,7 @@ def build(cap: Cap, load: Squeeze | Pull, out: Path) -> None:
     )
     spring = max(finger.elements) + 1
     job = out / f"{'pull' if isinstance(load, Pull) else 'squeeze'}.inp"
-    job.write_text(deck(finger, spring, anchor[0]))
+    job.write_text(deck(finger, spring, anchor[0], step_time))
 
     print(
         f"{job}: {len(nodes)} cap nodes, {len(elements)} "
@@ -685,10 +838,11 @@ def tag(value: float) -> str:
     return f"{value:g}".replace(".", "_")
 
 
-def default_out(cap: Cap, mode: str) -> Path:
+def default_out(cap: Cap, mode: str, dynamic: bool = False) -> Path:
     """Return the output folder for ``mode``, e.g. ``fea/out-73-pull``.
 
-    Wall and height appear only when they differ from the defaults.
+    Wall and height appear only when they differ from the defaults; a dynamic
+    run ends in ``-dyn``.
 
     """
     parts = [f"out-{tag(cap.inner_diameter)}"]
@@ -698,6 +852,8 @@ def default_out(cap: Cap, mode: str) -> Path:
         parts.append(f"h{tag(cap.height)}")
     if mode != "squeeze":
         parts.append(mode)
+    if dynamic:
+        parts.append("dyn")
     return Path(__file__).parent / "-".join(parts)
 
 
@@ -753,6 +909,18 @@ def main() -> None:
         default=0.5,
         help="Finger friction coefficient",
     )
+    parser.add_argument(
+        "--dynamic",
+        action="store_true",
+        help="Implicit dynamic step (HHT-alpha) instead of static; "
+        "experimental, does not converge in ccx 2.24",
+    )
+    parser.add_argument(
+        "--step-time",
+        type=float,
+        default=DEFAULT_STEP_TIME,
+        help="Duration of the dynamic step in s (default: %(default)s)",
+    )
     args = parser.parse_args()
 
     cap = Cap(args.id, args.wall, args.height)
@@ -772,7 +940,9 @@ def main() -> None:
             args.pad_half_width,
             args.friction,
         )
-    build(cap, load, args.out or default_out(cap, args.mode))
+    step_time = args.step_time if args.dynamic else None
+    out = args.out or default_out(cap, args.mode, args.dynamic)
+    build(cap, load, out, step_time)
 
 
 if __name__ == "__main__":
